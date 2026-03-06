@@ -1,0 +1,33 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+class TickerBuilder extends StatefulWidget {
+  const TickerBuilder({super.key, required this.builder});
+  final Widget Function(BuildContext context) builder;
+  @override
+  State<TickerBuilder> createState() => _TickerBuilderState();
+}
+
+class _TickerBuilderState extends State<TickerBuilder>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_handleTick)..start();
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  void _handleTick(Duration elapsed) {
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder.call(context);
+}
