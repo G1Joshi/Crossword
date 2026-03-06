@@ -131,12 +131,102 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
 
   BuiltMap<Location, CrosswordCharacter> get characters;
 
-  Crossword addWord({
+  bool get valid {
+    final wordSet = words.map((word) => word.word).toBuiltSet();
+    if (wordSet.length != words.length) {
+      return false;
+    }
+
+    for (final MapEntry(key: location, value: character)
+        in characters.entries) {
+      if (character.acrossWord == null && character.downWord == null) {
+        return false;
+      }
+
+      if (location.x < 0 ||
+          location.y < 0 ||
+          location.x >= width ||
+          location.y >= height) {
+        return false;
+      }
+
+      if (characters[location.up] case final up?) {
+        if (character.downWord == null) {
+          return false;
+        }
+        if (up.downWord != character.downWord) {
+          return false;
+        }
+      }
+
+      if (characters[location.down] case final down?) {
+        if (character.downWord == null) {
+          return false;
+        }
+        if (down.downWord != character.downWord) {
+          return false;
+        }
+      }
+
+      final left = characters[location.left];
+      if (left != null) {
+        if (character.acrossWord == null) {
+          return false;
+        }
+        if (left.acrossWord != character.acrossWord) {
+          return false;
+        }
+      }
+
+      final right = characters[location.right];
+      if (right != null) {
+        if (character.acrossWord == null) {
+          return false;
+        }
+        if (right.acrossWord != character.acrossWord) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  Crossword? addWord({
     required Location location,
     required String word,
     required Direction direction,
   }) {
-    return rebuild(
+    if (words.map((crosswordWord) => crosswordWord.word).contains(word)) {
+      return null;
+    }
+
+    final wordCharacters = word.characters;
+    bool overlap = false;
+
+    for (final (index, character) in wordCharacters.indexed) {
+      final characterLocation = switch (direction) {
+        Direction.across => location.rightOffset(index),
+        Direction.down => location.downOffset(index),
+      };
+
+      final target = characters[characterLocation];
+      if (target != null) {
+        overlap = true;
+        if (target.character != character) {
+          return null;
+        }
+        if (direction == Direction.across && target.acrossWord != null ||
+            direction == Direction.down && target.downWord != null) {
+          return null;
+        }
+      }
+    }
+    if (words.isNotEmpty && !overlap) {
+      return null;
+    }
+
+    final candidate = rebuild(
       (b) => b
         ..words.add(
           CrosswordWord.word(
@@ -146,6 +236,12 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
           ),
         ),
     );
+
+    if (candidate.valid) {
+      return candidate;
+    } else {
+      return null;
+    }
   }
 
   @BuiltValueHook(finalizeBuilder: true)
@@ -229,5 +325,104 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
   Crossword._();
 }
 
-@SerializersFor([Location, Crossword, CrosswordWord, CrosswordCharacter])
+abstract class WorkQueue implements Built<WorkQueue, WorkQueueBuilder> {
+  static Serializer<WorkQueue> get serializer => _$workQueueSerializer;
+
+  Crossword get crossword;
+
+  BuiltMap<Location, Direction> get locationsToTry;
+
+  BuiltSet<Location> get badLocations;
+
+  BuiltSet<String> get candidateWords;
+
+  bool get isCompleted => locationsToTry.isEmpty || candidateWords.isEmpty;
+
+  static WorkQueue from({
+    required Crossword crossword,
+    required Iterable<String> candidateWords,
+    required Location startLocation,
+  }) => WorkQueue((b) {
+    if (crossword.words.isEmpty) {
+      b.candidateWords.addAll(
+        candidateWords.where(
+          (word) => word.characters.length <= crossword.width,
+        ),
+      );
+
+      b.crossword.replace(crossword);
+
+      b.locationsToTry.addAll({startLocation: Direction.across});
+    } else {
+      b.candidateWords.addAll(
+        candidateWords.toBuiltSet().rebuild(
+          (b) => b.removeAll(crossword.words.map((word) => word.word)),
+        ),
+      );
+      b.crossword.replace(crossword);
+      crossword.characters
+          .rebuild(
+            (b) => b.removeWhere((location, character) {
+              if (character.acrossWord != null && character.downWord != null) {
+                return true;
+              }
+              final left = crossword.characters[location.left];
+              if (left != null && left.downWord != null) return true;
+              final right = crossword.characters[location.right];
+              if (right != null && right.downWord != null) return true;
+              final up = crossword.characters[location.up];
+              if (up != null && up.acrossWord != null) return true;
+              final down = crossword.characters[location.down];
+              if (down != null && down.acrossWord != null) return true;
+              return false;
+            }),
+          )
+          .forEach((location, character) {
+            b.locationsToTry.addAll({
+              location: switch ((character.acrossWord, character.downWord)) {
+                (null, null) => throw StateError(
+                  'Character is not part of a word',
+                ),
+                (null, _) => Direction.across,
+                (_, null) => Direction.down,
+                (_, _) => throw StateError('Character is part of two words'),
+              },
+            });
+          });
+    }
+  });
+
+  WorkQueue remove(Location location) => rebuild(
+    (b) => b
+      ..locationsToTry.remove(location)
+      ..badLocations.add(location),
+  );
+
+  WorkQueue updateFrom(final Crossword crossword) =>
+      WorkQueue.from(
+        crossword: crossword,
+        candidateWords: candidateWords,
+        startLocation: locationsToTry.isNotEmpty
+            ? locationsToTry.keys.first
+            : Location.at(0, 0),
+      ).rebuild(
+        (b) => b
+          ..badLocations.addAll(badLocations)
+          ..locationsToTry.removeWhere(
+            (location, _) => badLocations.contains(location),
+          ),
+      );
+
+  factory WorkQueue([void Function(WorkQueueBuilder)? updates]) = _$WorkQueue;
+
+  WorkQueue._();
+}
+
+@SerializersFor([
+  Location,
+  Crossword,
+  CrosswordWord,
+  CrosswordCharacter,
+  WorkQueue,
+])
 final Serializers serializers = _$serializers;
