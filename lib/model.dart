@@ -2,7 +2,6 @@ import 'package:built_collection/built_collection.dart';
 import 'package:built_value/built_value.dart';
 import 'package:built_value/serializer.dart';
 import 'package:characters/characters.dart';
-import 'package:intl/intl.dart';
 
 part 'model.g.dart';
 
@@ -197,6 +196,7 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
     required Location location,
     required String word,
     required Direction direction,
+    bool requireOverlap = true,
   }) {
     if (words.map((crosswordWord) => crosswordWord.word).contains(word)) {
       return null;
@@ -223,7 +223,8 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
         }
       }
     }
-    if (words.isNotEmpty && !overlap) {
+
+    if (words.isNotEmpty && !overlap && requireOverlap) {
       return null;
     }
 
@@ -273,38 +274,6 @@ abstract class Crossword implements Built<Crossword, CrosswordBuilder> {
         }
       }
     }
-  }
-
-  String prettyPrintCrossword() {
-    final buffer = StringBuffer();
-    final grid = List.generate(height, (_) => List.generate(width, (_) => '░'));
-
-    for (final MapEntry(key: Location(:x, :y), value: character)
-        in characters.entries) {
-      grid[y][x] = character.character;
-    }
-
-    for (final row in grid) {
-      buffer.writeln(row.join());
-    }
-
-    buffer.writeln();
-    buffer.writeln('Across:');
-    for (final word
-        in words.where((word) => word.direction == Direction.across).toList()
-          ..sort(CrosswordWord.locationComparator)) {
-      buffer.writeln('${word.location.prettyPrint()}: ${word.word}');
-    }
-
-    buffer.writeln();
-    buffer.writeln('Down:');
-    for (final word
-        in words.where((word) => word.direction == Direction.down).toList()
-          ..sort(CrosswordWord.locationComparator)) {
-      buffer.writeln('${word.location.prettyPrint()}: ${word.word}');
-    }
-
-    return buffer.toString();
   }
 
   factory Crossword.crossword({
@@ -419,47 +388,173 @@ abstract class WorkQueue implements Built<WorkQueue, WorkQueueBuilder> {
   WorkQueue._();
 }
 
-abstract class DisplayInfo implements Built<DisplayInfo, DisplayInfoBuilder> {
-  static Serializer<DisplayInfo> get serializer => _$displayInfoSerializer;
+abstract class CrosswordPuzzleGame
+    implements Built<CrosswordPuzzleGame, CrosswordPuzzleGameBuilder> {
+  static Serializer<CrosswordPuzzleGame> get serializer =>
+      _$crosswordPuzzleGameSerializer;
 
-  String get wordsInGridCount;
+  Crossword get crossword;
 
-  String get candidateWordsCount;
+  BuiltMap<Location, BuiltMap<Direction, BuiltList<String>>> get alternateWords;
 
-  String get locationsToExploreCount;
+  BuiltList<CrosswordWord> get selectedWords;
 
-  String get knownBadLocationsCount;
-
-  String get gridFilledPercentage;
-
-  factory DisplayInfo.from({required WorkQueue workQueue}) {
-    final gridFilled =
-        (workQueue.crossword.characters.length /
-        (workQueue.crossword.width * workQueue.crossword.height));
-    final fmt = NumberFormat.decimalPattern();
-
-    return DisplayInfo(
-      (b) => b
-        ..wordsInGridCount = fmt.format(workQueue.crossword.words.length)
-        ..candidateWordsCount = fmt.format(workQueue.candidateWords.length)
-        ..locationsToExploreCount = fmt.format(workQueue.locationsToTry.length)
-        ..knownBadLocationsCount = fmt.format(workQueue.badLocations.length)
-        ..gridFilledPercentage = '${(gridFilled * 100).toStringAsFixed(2)}%',
+  bool canSelectWord({
+    required Location location,
+    required String word,
+    required Direction direction,
+  }) {
+    final crosswordWord = CrosswordWord.word(
+      word: word,
+      location: location,
+      direction: direction,
     );
+
+    if (selectedWords.contains(crosswordWord)) {
+      return true;
+    }
+
+    var puzzle = this;
+
+    if (puzzle.selectedWords
+        .where((b) => b.direction == direction && b.location == location)
+        .isNotEmpty) {
+      puzzle = puzzle.rebuild(
+        (b) => b
+          ..selectedWords.removeWhere(
+            (selectedWord) =>
+                selectedWord.location == location &&
+                selectedWord.direction == direction,
+          ),
+      );
+    }
+
+    return null !=
+        puzzle.crosswordFromSelectedWords.addWord(
+          location: location,
+          word: word,
+          direction: direction,
+          requireOverlap: false,
+        );
   }
 
-  static DisplayInfo get empty => DisplayInfo(
-    (b) => b
-      ..wordsInGridCount = '0'
-      ..candidateWordsCount = '0'
-      ..locationsToExploreCount = '0'
-      ..knownBadLocationsCount = '0'
-      ..gridFilledPercentage = '0%',
+  CrosswordPuzzleGame? selectWord({
+    required Location location,
+    required String word,
+    required Direction direction,
+  }) {
+    final crosswordWord = CrosswordWord.word(
+      word: word,
+      location: location,
+      direction: direction,
+    );
+
+    if (selectedWords.contains(crosswordWord)) {
+      return rebuild((b) => b.selectedWords.remove(crosswordWord));
+    }
+
+    var puzzle = this;
+
+    if (puzzle.selectedWords
+        .where((b) => b.direction == direction && b.location == location)
+        .isNotEmpty) {
+      puzzle = puzzle.rebuild(
+        (b) => b
+          ..selectedWords.removeWhere(
+            (selectedWord) =>
+                selectedWord.location == location &&
+                selectedWord.direction == direction,
+          ),
+      );
+    }
+
+    final updatedSelectedWordsCrossword = puzzle.crosswordFromSelectedWords
+        .addWord(
+          location: location,
+          word: word,
+          direction: direction,
+          requireOverlap: false,
+        );
+
+    if (updatedSelectedWordsCrossword != null) {
+      if (puzzle.crossword.words.contains(crosswordWord) ||
+          puzzle.alternateWords[location]?[direction]?.contains(word) == true) {
+        return puzzle.rebuild(
+          (b) => b
+            ..selectedWords.add(
+              CrosswordWord.word(
+                word: word,
+                location: location,
+                direction: direction,
+              ),
+            ),
+        );
+      }
+    }
+    return null;
+  }
+
+  Crossword get crosswordFromSelectedWords => Crossword.crossword(
+    width: crossword.width,
+    height: crossword.height,
+    words: selectedWords,
   );
 
-  factory DisplayInfo([void Function(DisplayInfoBuilder)? updates]) =
-      _$DisplayInfo;
-  DisplayInfo._();
+  bool get solved =>
+      crosswordFromSelectedWords.valid &&
+      crosswordFromSelectedWords.words.length == crossword.words.length &&
+      crossword.words.isNotEmpty;
+
+  factory CrosswordPuzzleGame.from({
+    required Crossword crossword,
+    required BuiltSet<String> candidateWords,
+  }) {
+    candidateWords = candidateWords.rebuild(
+      (p0) => p0.removeAll(crossword.words.map((p1) => p1.word)),
+    );
+
+    var alternates =
+        BuiltMap<Location, BuiltMap<Direction, BuiltList<String>>>();
+
+    for (final crosswordWord in crossword.words) {
+      final alternateWords = candidateWords.toBuiltList().rebuild(
+        (b) => b
+          ..where((b) => b.length == crosswordWord.word.length)
+          ..shuffle()
+          ..take(4)
+          ..sort(),
+      );
+
+      candidateWords = candidateWords.rebuild(
+        (b) => b.removeAll(alternateWords),
+      );
+
+      alternates = alternates.rebuild(
+        (b) => b.updateValue(
+          crosswordWord.location,
+          (b) => b.rebuild(
+            (b) => b.updateValue(
+              crosswordWord.direction,
+              (b) => b.rebuild((b) => b.replace(alternateWords)),
+              ifAbsent: () => alternateWords,
+            ),
+          ),
+          ifAbsent: () => {crosswordWord.direction: alternateWords}.build(),
+        ),
+      );
+    }
+
+    return CrosswordPuzzleGame((b) {
+      b
+        ..crossword.replace(crossword)
+        ..alternateWords.replace(alternates);
+    });
+  }
+
+  factory CrosswordPuzzleGame([
+    void Function(CrosswordPuzzleGameBuilder)? updates,
+  ]) = _$CrosswordPuzzleGame;
+  CrosswordPuzzleGame._();
 }
 
 @SerializersFor([
@@ -468,6 +563,6 @@ abstract class DisplayInfo implements Built<DisplayInfo, DisplayInfoBuilder> {
   CrosswordWord,
   CrosswordCharacter,
   WorkQueue,
-  DisplayInfo,
+  CrosswordPuzzleGame,
 ])
 final Serializers serializers = _$serializers;
