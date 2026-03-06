@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 void main() {
   runApp(const MainApp());
@@ -9,10 +10,18 @@ class MainApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: Text('Hello World!'),
+    return ProviderScope(
+      child: MaterialApp(
+        title: 'Crossword',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          colorSchemeSeed: Colors.blueGrey,
+          brightness: Brightness.light,
+        ),
+        home: Scaffold(
+          body: Center(
+            child: Text('Hello, World!', style: TextStyle(fontSize: 24)),
+          ),
         ),
       ),
     );
